@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>校园点亮金牌打卡</title>
+<style>
+  body { font-family: sans-serif; margin: 0; background: #f5f7fa; }
+  header { background: #2c3e50; color: #fff; padding: 12px 20px; display: flex; gap: 12px; align-items: center; }
+  header input { padding: 8px; font-size: 16px; width: 220px; }
+  header button { padding: 8px 16px; font-size: 16px; cursor: pointer; }
+  main { display: flex; gap: 16px; padding: 16px; }
+  #board { flex: 3; background: #fff; border-radius: 8px; padding: 16px; }
+  #rank { flex: 1; background: #fff; border-radius: 8px; padding: 16px; }
+  #circles { display: flex; flex-wrap: wrap; gap: 14px; }
+  /* 圆牌：未打卡是灰色圆圈，点亮后变金色 */
+  .circle { width: 92px; height: 92px; border-radius: 50%; background: #dfe4ea;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            cursor: pointer; user-select: none; border: 3px solid #b8c0cc; }
+  .circle.gold { background: #ffd700; border-color: #d4a017; }
+  .circle .no { font-size: 22px; font-weight: bold; }
+  .circle .name { font-size: 13px; }
+  .circle .time { font-size: 12px; color: #555; }
+  #rank ol { padding-left: 22px; line-height: 1.9; }
+  #msg { color: #c0392b; min-height: 20px; }
+</style>
+</head>
+<body>
+<header>
+  <span>班级特征码：</span>
+  <input id="codeInput" placeholder="例如 7A1B2C3D4E5F">
+  <button id="loadBtn">加载班级</button>
+  <span id="classTitle"></span>
+</header>
+<main>
+  <section id="board">
+    <div id="msg"></div>
+    <div id="circles"></div>
+    <p>单击灰色圆牌打卡；双击金色圆牌撤销。</p>
+  </section>
+  <aside id="rank">
+    <h3>班内战力榜</h3>
+    <ol id="rankList"></ol>
+  </aside>
+</main>
+<script>
+// 当前班级特征码，加载成功后保存，轮询和打卡都用它
+let currentCode = "";
+// 当前时段（morning/evening），决定圆牌显示哪一时段的状态；不在窗口时为 null
+let currentSlot = null;
+
+// 统一请求封装：后端永远返回 {code, message, data}，code 不是 200 就把 message 显示出来
+async function api(url, options) {
+  const res = await fetch(url, options);
+  const json = await res.json();
+  if (json.code !== 200) {
+    throw new Error(json.message || "请求失败");
+  }
+  return json.data;
+}
+
+function showMsg(text) {
+  document.getElementById("msg").textContent = text;
+}
+
+// 加载花名册并渲染圆牌
+async function loadRoster() {
+  if (!currentCode) return;
+  try {
+    const data = await api("/api/public/roster?code=" + encodeURIComponent(currentCode));
+    currentSlot = data.current_slot;
+    document.getElementById("classTitle").textContent =
+      data.class.grade_name + data.class.class_name + (data.debug ? "（调试模式）" : "");
+    renderCircles(data.students);
+    showMsg("");
+  } catch (e) {
+    showMsg(e.message);
+  }
+}
+
+// 把学生列表画成圆牌：当前时段已打卡的变金色并显示时间
+function renderCircles(students) {
+  const box = document.getElementById("circles");
+  box.innerHTML = "";
+  const slot = currentSlot || "morning"; // 不在窗口时默认显示早上状态
+  students.forEach(stu => {
+    const st = stu[slot];
+    const div = document.createElement("div");
+    div.className = "circle" + (st.checked ? " gold" : "");
+    div.innerHTML = `<span class="no">${stu.display_no}</span>
+                     <span class="name">${stu.student_name}</span>
+                     <span class="time">${st.checked ? st.time : ""}</span>`;
+    // 单击：未打卡才发打卡请求
+    div.addEventListener("click", () => {
+      if (!st.checked) doCheckIn(stu.student_id);
+    });
+    // 双击：已打卡才发撤销请求
+    div.addEventListener("dblclick", () => {
+      if (st.checked) doRevoke(stu.student_id);
+    });
+    box.appendChild(div);
+  });
+}
+
+async function doCheckIn(studentId) {
+  try {
+    const data = await api("/api/public/check-in", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: currentCode, student_id: studentId })
+    });
+    showMsg(data.message + "（" + data.check_time + "，质量分 " + data.quality_score + "）");
+    await loadRoster();
+    await loadRank();
+  } catch (e) {
+    showMsg(e.message); // 例如不在窗口内时后端返回 403 的提示
+  }
+}
+
+async function doRevoke(studentId) {
+  try {
+    const data = await api("/api/public/check-in/revoke", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: currentCode, student_id: studentId })
+    });
+    showMsg(data.message);
+    await loadRoster();
+    await loadRank();
+  } catch (e) {
+    showMsg(e.message);
+  }
+}
+
+// 加载班内榜
+async function loadRank() {
+  if (!currentCode) return;
+  try {
+    const rows = await api("/api/public/leaderboard?code=" + encodeURIComponent(currentCode));
+    const ol = document.getElementById("rankList");
+    ol.innerHTML = rows.map(r =>
+      `<li>${r.student_name}（${r.student_no}）- ${r.check_count} 次，质量分 ${r.quality_total}</li>`
+    ).join("");
+  } catch (e) {
+    showMsg(e.message);
+  }
+}
+
+document.getElementById("loadBtn").addEventListener("click", async () => {
+  currentCode = document.getElementById("codeInput").value.trim();
+  await loadRoster();
+  await loadRank();
+});
+
+// 支持免登录链接直接带特征码打开：/?code=7A1B2C3D4E5F（和原系统班级链接同一用法）
+const codeFromUrl = new URLSearchParams(location.search).get("code");
+if (codeFromUrl) {
+  document.getElementById("codeInput").value = codeFromUrl;
+  currentCode = codeFromUrl;
+  loadRoster();
+  loadRank();
+}
+
+// 每 5 秒静默刷新，和原系统一致（大屏上别人打了卡自己能看到）
+setInterval(() => { loadRoster(); loadRank(); }, 5000);
+</script>
+</body>
+</html>
