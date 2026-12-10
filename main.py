@@ -42,8 +42,8 @@ def ok(data, message="请求成功"):
     return ApiResponse(code=200, message=message, data=data)
 
 
-# 业务异常处理器：和 Java 版 GlobalExceptionHandler、汉字谜盒的异常处理器是同一招
-# ——业务错误也返回 HTTP 200，前端靠 body 里的 code 判错。
+# 业务异常处理器：业务代码抛 BusinessError，这里统一包成 {code, message, data}。
+# 业务错误也返回 HTTP 200，前端靠 body 里的 code 判错。
 @app.exception_handler(BusinessError)
 def handle_business_error(request: Request, exc: BusinessError):
     return JSONResponse(content={"code": exc.code, "message": exc.message, "data": None})

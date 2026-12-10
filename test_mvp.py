@@ -1,6 +1,6 @@
 # test_mvp.py —— MVP 自动化测试：用 TestClient + 临时数据库跑完整条打卡链
 # 运行：python3 test_mvp.py（需要 fastapi + httpx，见 requirements.txt 说明）
-# 思路和汉字谜盒的验证一样：不启动真服务器，直接在进程里发请求，
+# 不启动真服务器，直接在进程里发请求，
 # 时间靠注入假 now 控制，不用真的等到早上六点。
 import os
 import tempfile
